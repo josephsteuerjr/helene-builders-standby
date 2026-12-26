@@ -1,0 +1,47 @@
+from pathlib import Path,PurePosixPath
+import json,hashlib,zipfile,io,sys,os
+base=Path('stand/artifact');dest=Path('stand/evidence');dest.mkdir(exist_ok=True,parents=True)
+def digest(p):
+ with p.open('rb') as f:return hashlib.sha256(f.read()).hexdigest() if p.stat().st_size<100000000 else stream(f)
+def stream(f):
+ h=hashlib.sha256()
+ for b in iter(lambda:f.read(1<<20),b''):h.update(b)
+ return h.hexdigest()
+def sha(b):return hashlib.sha256(b).hexdigest()
+commit='0628791648a522fbc1379110b5b0040eff70c0a9';ver='3.7.0';prefix='Helene-3.7.0-source/';src=base/'Helene-3.7.0-source.zip';assert digest(src)=='c82c9b124d0fa929234d64b311cb5d213f48c0a1ed577c35d295c751c3e4cb6d'
+receipt,=[p for p in base.glob('*.json') if not p.stem.endswith('-native')];target=receipt.stem;meta=json.loads(receipt.read_bytes());native=json.loads((base/(target+'-native.json')).read_bytes());asset=os.environ['ASSET'];pkg=base/asset;server=target=='server-linux-arm64'
+assert len(list(base.iterdir()))==4 and meta['source_commit']==native['commit']==commit and target==meta['target']==native['target'] and native['packaged_python']==(not server)
+assert asset==meta['asset'] and pkg.stat().st_size==meta['size'] and digest(pkg)==meta['sha256']
+with zipfile.ZipFile(src) as s,zipfile.ZipFile(pkg) as z:
+ def read(a):return z.read('Helene/'+a)
+ def original(a):return s.read(prefix+a)
+ lock=json.loads(original('release/inputs.json'));inp=lock['targets'][target];assert inp['asset'].replace(lock['version'],ver)==asset and meta['input_sha256']==inp['sha256']
+ assert z.testzip() is None and s.testzip() is None
+ names=z.namelist();assert len(names)==len(set(names)) and all(n.startswith('Helene/') and '..' not in PurePosixPath(n).parts and '\\' not in n for n in names)
+ passport=json.loads(read('relay-product/BUILD-PASSPORT.json'));origin=json.loads(read('RELEASE-ORIGIN.json'));info=json.loads(read('python-app.json'))
+ assert origin['source_commit']==passport['source_commit']==commit and origin['version']==info['version']==ver and passport['edition']=='helene-'+ver and passport['version']=='1.4.2' and passport['native_platform']==info['target'] and origin['source_archive']==src.name
+ assert bool(info.get('server'))==server and (info.get('distribution')=='fedora')==(target=='fedora-x86_64')
+ assert sha(read('relay-product/'+passport['binary']['name']))==passport['binary']['sha256'];assert sha(read(origin['map']))==origin['map_sha256']
+ sub=read('relay-product/source.zip');assert sha(sub)==passport['source_archive_sha256']
+ with zipfile.ZipFile(io.BytesIO(sub)) as relay:
+  expected={n[len(prefix+'release/embedded-relay/'):] for n in s.namelist() if n.startswith(prefix+'release/embedded-relay/')}
+  assert len(relay.namelist())==len(expected) and set(relay.namelist())==expected and all(relay.read(n)==original('release/embedded-relay/'+n) for n in expected)
+ files={}
+ for n in s.namelist():
+  path=n[len(prefix):]
+  if path.startswith('helene/core/') and path.endswith(('.py','.json')):files['tree/'+path[12:]]=path
+  if path.startswith(('desk/localharness/','desk/deskd/','desk/lang/')) and path.endswith(('.py','.json')) and path!='desk/lang/stamps.json':files['app/'+path[5:]]=path
+ for n in ['deskapp','python_app','python_migrate','recover_core']:files['app/'+n+'.py']='desk/'+n+'.py'
+ assert len(files)>400
+ for dst,source in files.items():assert read(dst)==original(source),dst
+ if not server:
+  for where,n in [('tree/','code-upstream.zip'),('app/','app-upstream.zip')]:
+   with zipfile.ZipFile(io.BytesIO(read(n))) as backup:
+    for dst,source in files.items():
+     if dst.startswith(where):assert backup.read(dst[len(where):])==original(source),dst
+  for n in ['build','source_archive','privacy']:assert read('verification/repository/release/'+n+'.py')==original('release/'+n+'.py')
+  assert len([n for n in names if n.startswith('Helene/verification/repository/desk/app/test/browser/') and n.endswith('.browser.mjs')])==8
+  assert not any(n.startswith('Helene/verification/repository/desk/app/test/') and n.count('/')==6 and n.endswith('.browser.mjs') for n in names)
+ assert all(read(n) for n in ['LICENSE','NOTICE','START-HERE.md','tree/LICENSE','tree/NOTICE','relay-product/NOTICE','relay-product/LICENSE'])
+ result=dict(target=target,source=digest(src),asset=asset,sha256=meta['sha256'],size=meta['size'],members=len(names),exact_files=len(files),upstream=not server,crc=True,relay=passport['version'],commit=commit,native=native)
+ print(result);(dest/'checked.json').write_text(json.dumps(result))
