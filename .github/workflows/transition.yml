@@ -1,0 +1,38 @@
+name: Hélène Preserve fixture only, failures remain red
+on:
+  push:
+    branches: ['codex/h370-upgrade-56301dc-mechanics']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    runs-on: windows-2025
+    timeout-minutes: 320
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download sealed Windows packages
+        shell: bash
+        run: |
+          set -eu
+          gh release download v3.6.0 -R josephsteuerjr/praxis -p Helene-3.6.0.zip
+          gh api repos/josephsteuerjr/helene-builders/actions/artifacts/17927946518/zip > candidate.zip
+          echo '470fa99dbf7246677a77cf4f9b2abc4b0300c3788f246aa14c5527adb5b1c106  candidate.zip' | sha256sum -c -
+          python -m zipfile -e candidate.zip stand/artifact
+          ASSET=Helene-3.7.0.zip python check_zip.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Mechanical recovery on disposable profile only; test failures remain red
+        shell: pwsh
+        run: python -u observe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade
+          path: |
+            report.json
+            failures.json
+            stand/evidence/checked.json
+          retention-days: 7
