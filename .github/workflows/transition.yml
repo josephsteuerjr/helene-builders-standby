@@ -1,0 +1,37 @@
+name: Hélène Clean pre-launch switch and recovery
+on:
+  push:
+    branches: ['codex/h381-transition-clean-2481be7d8']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download sealed Windows packages
+        shell: bash
+        run: |
+          set -eu
+          gh release download v3.8.0 -R josephsteuerjr/praxis -p Helene-3.8.0.zip
+          gh api repos/josephsteuerjr/helene-builders/actions/artifacts/18050764350/zip > candidate.zip
+          echo '5d2c1531b59852ae2bc5e4922a72b81c10a710ed9d0e8aa07d6ae957039bd1f4  candidate.zip' | sha256sum -c -
+          python -m zipfile -e candidate.zip stand/artifact
+          ASSET=Helene-3.8.1.zip python check_zip.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Clean folder switch, data relocation and pre-launch restoration
+        shell: pwsh
+        run: python -u observe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade
+          path: |
+            report.json
+            stand/evidence/checked.json
+          retention-days: 7
