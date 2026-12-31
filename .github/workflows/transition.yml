@@ -1,0 +1,53 @@
+name: Hélène 3.10.0 to 4.0.1 · Windows SQL and hidden launch
+on:
+  push:
+    branches: ['codex/h401-sql-a15b90f7a']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the pinned v3.10.0 donor and sealed candidate
+        shell: bash
+        run: |
+          set -eu
+          gh api -H 'Accept: application/octet-stream' repos/josephsteuerjr/praxis/releases/assets/976518507 > Helene-3.10.0.zip
+          for attempt in 1 2 3 4 5; do
+            if gh api repos/josephsteuerjr/helene-builders/actions/artifacts/18338714493/zip > candidate.zip; then break; fi
+            sleep 10
+          done
+          echo 'e9842f4293a1fe1620edcd56cbd794b1c43d6bd2edb369acf1f7224793040246  candidate.zip' | sha256sum -c -
+          python -m zipfile -e candidate.zip stand/artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Check packaged sources and runtimes
+        shell: pwsh
+        env:
+          ASSET: Helene-4.0.1.zip
+        run: python -B check_zip.py
+      - name: Native handoff to Downloads, active SQL, second launch
+        shell: pwsh
+        env:
+          HELENE_NATIVE_QA: disposable
+        run: python -I -Bu -X utf8 clean_qa.py ordinary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade
+          if-no-files-found: error
+          path: |
+            report.json
+            stand/evidence/checked.json
+          retention-days: 7
