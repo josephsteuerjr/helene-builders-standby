@@ -1,0 +1,105 @@
+name: Hélène 4.0.0 native package acceptance
+on:
+  push:
+    branches: ['codex/h400-native-server-arm-5892408ac']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  acceptance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"target": "server-arm", "runner": "ubuntu-24.04-arm", "asset": "Helene-4.0.0-server-linux-arm64.zip", "artifact": "18332601782", "bytes": 107107032, "sha256": "7c81e6e8ca0c3c8458893a78c976411d7bb196d75d166543d030adb533950b7d"}]
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+      HELENE_NATIVE_QA: disposable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage a clean acceptance stand
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p stand/evidence
+          cp ui_*.py ui_linux.sh stand/
+          for attempt in $(seq 1 5); do
+            if gh api "repos/josephsteuerjr/helene-builders/actions/artifacts/${{ matrix.artifact }}/zip" > candidate.zip; then
+              break
+            fi
+            sleep 10
+          done
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" -c 'from pathlib import Path; import hashlib; f = Path("candidate.zip"); assert f.stat().st_size == ${{ matrix.bytes }}; h=hashlib.sha256(); stream=f.open("rb"); [h.update(b) for b in iter(lambda:stream.read(1<<20), b"")]; assert h.hexdigest()=="${{ matrix.sha256 }}"'
+          "$py" -m zipfile -e candidate.zip stand/artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Check sealed ZIP, backups and verification inputs
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then python check_zip.py; else python3 check_zip.py; fi
+      - name: Offline Docker server installation, restart and update
+        if: matrix.target == 'debian'
+        shell: bash
+        run: |
+          set -eu
+          sha=$(python3 -c "import json;print(json.load(open('stand/evidence/checked.json'))['sha256'])")
+          sudo env GITHUB_ACTIONS=true python3 -I -B server_smoke.py "stand/artifact/$ASSET" --sha256 "$sha"
+      - name: Native window
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set -eu
+          exec >/dev/null 2>&1
+          cd stand
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" -B ui_prepare.py "$TARGET"
+          "$py" -B ui_seed.py "$TARGET"
+      - name: Distribution native window
+        if: matrix.target == 'debian' || matrix.target == 'fedora'
+        shell: bash
+        run: |
+          case "$TARGET" in debian) image=debian:bookworm;; fedora) image=fedora:44;; esac
+          exec >/dev/null 2>&1
+          docker run --rm --shm-size=1g --security-opt seccomp=unconfined -v "$PWD/stand:/stand" "$image" sh /stand/ui_linux.sh "$TARGET"
+      - name: Native server control
+        if: matrix.target == 'server-arm'
+        shell: bash
+        run: |
+          exec >/dev/null 2>&1
+          cd stand
+          python3 ui_prepare.py "$TARGET"
+          sudo python3 -Bu ui_arm.py
+      - name: Evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            stand/evidence/archive.json
+            stand/evidence/checked.json
+            stand/evidence/seed.json
+            stand/evidence/result.json
+            stand/evidence/diagnostics.json
+            stand/evidence/first-opened.json
+            stand/evidence/second-opened.json
+            stand/evidence/first-selected.json
+            stand/evidence/second-selected.json
+            stand/evidence/second-resumed.json
+            stand/evidence/first-error.json
+            stand/evidence/second-error.json
+            stand/evidence/quit-control.json
+            stand/evidence/first.png
+            stand/evidence/second.png
+            stand/evidence/profile-status.png
+            stand/evidence/explicit-quit.png
+          retention-days: 7
