@@ -1,0 +1,65 @@
+name: Hélène 4.0.0 x64 server from Windows ZIP
+on:
+  push:
+    branches: ['codex/h400-x64-5892408ac']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  acceptance:
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"target": "windows", "runner": "ubuntu-24.04", "asset": "Helene-4.0.0.zip", "artifact": "18332697009", "bytes": 697957492, "sha256": "769626eb56af18b6d44cc7ff1880fe97abf53efa4845432d6f7f298b210dea8e"}]
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }}
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+      HELENE_NATIVE_QA: disposable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage a clean acceptance stand
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p stand/evidence
+          cp ui_*.py ui_linux.sh stand/
+          for attempt in $(seq 1 5); do
+            if gh api "repos/josephsteuerjr/helene-builders/actions/artifacts/${{ matrix.artifact }}/zip" > candidate.zip; then
+              break
+            fi
+            sleep 10
+          done
+          if [ "$RUNNER_OS" = Windows ]; then py=python; else py=python3; fi
+          "$py" -c 'from pathlib import Path; import hashlib; f = Path("candidate.zip"); assert f.stat().st_size == ${{ matrix.bytes }}; h=hashlib.sha256(); stream=f.open("rb"); [h.update(b) for b in iter(lambda:stream.read(1<<20), b"")]; assert h.hexdigest()=="${{ matrix.sha256 }}"'
+          "$py" -m zipfile -e candidate.zip stand/artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Check sealed ZIP, backups and verification inputs
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then python check_zip.py; else python3 check_zip.py; fi
+      - name: Start two services, stop, restart, resume and confirm live runner
+        shell: bash
+        run: |
+          set -eu
+          cd stand
+          python3 -B ui_prepare.py windows
+          sudo python3 -Bu ui_arm.py >/dev/null 2>&1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: server-x64
+          if-no-files-found: error
+          path: |
+            stand/evidence/checked.json
+            stand/evidence/archive.json
+            stand/evidence/result.json
+          retention-days: 7
