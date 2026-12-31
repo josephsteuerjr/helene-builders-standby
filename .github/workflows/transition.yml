@@ -1,0 +1,56 @@
+name: Hélène 4.0.1 to 4.0.2 · Windows SQL and updater
+on:
+  push:
+    branches: ['codex/h402-transition-desktop-6c50a98d2']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the pinned v4.0.1 donor and sealed candidate
+        shell: bash
+        run: |
+          set -eu
+          gh api -H 'Accept: application/octet-stream' repos/josephsteuerjr/praxis/releases/assets/979017426 > Helene-4.0.1.zip
+          for attempt in 1 2 3 4 5; do
+            if gh api repos/josephsteuerjr/helene-builders/actions/artifacts/18347160192/zip > candidate.zip; then break; fi
+            sleep 10
+          done
+          echo 'f5a47a5593191c08318b86cfcebb5a2e4dfcd0f969aa897a3a752ee24f487683  candidate.zip' | sha256sum -c -
+          python -m zipfile -e candidate.zip stand/artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Check packaged sources and runtimes
+        shell: pwsh
+        env:
+          ASSET: Helene-4.0.2.zip
+        run: python -B check_zip.py
+      - name: Native sibling update, active SQL, second launch
+        shell: pwsh
+        env:
+          HELENE_NATIVE_QA: disposable
+        run: python -I -Bu -X utf8 clean_qa.py desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade
+          if-no-files-found: error
+          path: |
+            report.json
+            stand/evidence/checked.json
+            stand/evidence/launcher.json
+            stand/evidence/launcher-late.png
+            stand/evidence/launcher-early.png
+          retention-days: 7
