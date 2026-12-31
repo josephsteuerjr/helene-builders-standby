@@ -1,0 +1,32 @@
+name: Hélène SQL update and second launch
+on:
+  push:
+    branches: ['codex/h310-sql-c0d667030']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transition:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download sealed Windows packages
+        shell: bash
+        run: |
+          set -eu
+          gh release download v3.9.0 -R josephsteuerjr/praxis -p Helene-3.9.0.zip
+          gh api repos/josephsteuerjr/helene-builders/actions/artifacts/18308256792/zip > candidate.zip
+          echo 'c79adacf32834baf223e274c393664f05f85d0cd692dbb37c93b1864d3e35c03  candidate.zip' | sha256sum -c -
+          python -m zipfile -e candidate.zip stand/artifact
+          ASSET=Helene-3.10.0.zip python check_zip.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Active Life update and second open
+        shell: pwsh
+        run: |
+          $digest = (Get-Content -Raw stand/evidence/checked.json | ConvertFrom-Json).sha256
+          python -Bu -X utf8 extra_sql.py --old Helene-3.9.0.zip --new stand/artifact/Helene-3.10.0.zip --sha256 $digest --work D:/s
+          if ($LASTEXITCODE -ne 0) { exit 1 }
